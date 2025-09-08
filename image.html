@@ -1,0 +1,428 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Smart Camera Object Detection (COCO-SSD)</title>
+  <style>
+    body { 
+      margin: 0; 
+      display: flex; 
+      justify-content: center; 
+      align-items: center; 
+      min-height: 100vh; 
+      background: #111; 
+      font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+      overflow: hidden;
+    }
+    #container { 
+      position: relative; 
+      display: flex; 
+      gap: 20px; 
+      padding: 20px; 
+      background: #1e1e1e; 
+      border-radius: 12px; 
+      box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+    }
+    .camera-container {
+      position: relative;
+      width: 640px;
+      height: 480px;
+      overflow: hidden;
+      border-radius: 8px;
+    }
+    video, canvas { 
+      position: absolute; 
+      top: 0; 
+      left: 0; 
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      transform: scaleX(-1);
+      transition: transform 0.5s ease;
+    }
+    canvas { pointer-events: none; }
+    #status { 
+      position: absolute; 
+      top: 10px; 
+      left: 10px; 
+      background: rgba(0,0,0,0.6); 
+      color: #fff;
+      padding: 6px 10px; 
+      border-radius: 6px; 
+      font-size: 14px;
+      z-index: 10;
+    }
+    .controls {
+      width: 250px;
+      display: flex;
+      flex-direction: column;
+      gap: 15px;
+      color: #fff;
+    }
+    h2 {
+      margin: 0 0 15px 0;
+      color: #4cc9f0;
+      text-align: center;
+      font-weight: 500;
+    }
+    .control-group {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    label {
+      font-size: 14px;
+      color: #ccc;
+    }
+    input[type="range"] {
+      width: 100%;
+      accent-color: #4cc9f0;
+    }
+    .value-display {
+      display: flex;
+      justify-content: space-between;
+      font-size: 12px;
+      color: #999;
+    }
+    button {
+      background: #4cc9f0;
+      color: #000;
+      border: none;
+      padding: 10px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-weight: bold;
+      transition: background 0.2s;
+    }
+    button:hover {
+      background: #2fb8e6;
+    }
+    .detection-info {
+      background: rgba(255, 255, 255, 0.1);
+      padding: 12px;
+      border-radius: 8px;
+      font-size: 13px;
+      max-height: 150px;
+      overflow-y: auto;
+    }
+    .detection-info h3 {
+      margin: 0 0 8px 0;
+      color: #4cc9f0;
+      font-size: 14px;
+    }
+    .detection-item {
+      margin-bottom: 6px;
+      padding-bottom: 6px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+    }
+    .detection-item:last-child {
+      border-bottom: none;
+      margin-bottom: 0;
+      padding-bottom: 0;
+    }
+    .zoom-indicator {
+      height: 8px;
+      background: rgba(255, 255, 255, 0.2);
+      border-radius: 4px;
+      margin-top: 5px;
+      overflow: hidden;
+    }
+    .zoom-level {
+      height: 100%;
+      background: #4cc9f0;
+      width: 0%;
+      transition: width 0.3s ease;
+    }
+    .highlight {
+      animation: highlight 1s ease;
+    }
+    @keyframes highlight {
+      0% { background-color: rgba(76, 201, 240, 0.3); }
+      100% { background-color: transparent; }
+    }
+  </style>
+</head>
+<body>
+  <div id="container">
+    <div class="camera-container">
+      <video id="video" width="640" height="480" autoplay muted playsinline></video>
+      <canvas id="canvas" width="640" height="480"></canvas>
+      <div id="status">Loading model...</div>
+    </div>
+
+    <div class="controls">
+      <h2>Camera Controls</h2>
+      
+      <div class="control-group">
+        <label for="zoomSensitivity">Zoom Sensitivity</label>
+        <input type="range" id="zoomSensitivity" min="0.1" max="2" step="0.1" value="1">
+        <div class="value-display">
+          <span>Low</span>
+          <span id="zoomValue">1.0</span>
+          <span>High</span>
+        </div>
+      </div>
+      
+      <div class="control-group">
+        <label for="panSensitivity">Pan Sensitivity</label>
+        <input type="range" id="panSensitivity" min="0.1" max="2" step="0.1" value="1">
+        <div class="value-display">
+          <span>Low</span>
+          <span id="panValue">1.0</span>
+          <span>High</span>
+        </div>
+      </div>
+      
+      <div class="control-group">
+        <label for="smoothness">Movement Smoothness</label>
+        <input type="range" id="smoothness" min="1" max="10" step="1" value="5">
+        <div class="value-display">
+          <span>Rough</span>
+          <span id="smoothValue">5</span>
+          <span>Smooth</span>
+        </div>
+      </div>
+      
+      <div class="control-group">
+        <label for="minConfidence">Detection Confidence</label>
+        <input type="range" id="minConfidence" min="0.1" max="1" step="0.1" value="0.5">
+        <div class="value-display">
+          <span>Low</span>
+          <span id="confidenceValue">0.5</span>
+          <span>High</span>
+        </div>
+      </div>
+      
+      <div class="control-group">
+        <label>Current Zoom Level</label>
+        <div class="zoom-indicator">
+          <div class="zoom-level" id="zoomLevel"></div>
+        </div>
+      </div>
+      
+      <button id="toggleDetection">Pause Detection</button>
+      
+      <div class="detection-info">
+        <h3>Detected Objects</h3>
+        <div id="detectionList">None yet</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- TensorFlow.js + COCO-SSD -->
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@3.21.0/dist/tf.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd"></script>
+
+  <script>
+    const video = document.getElementById('video');
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    const status = document.getElementById('status');
+    const detectionList = document.getElementById('detectionList');
+    const zoomSensitivity = document.getElementById('zoomSensitivity');
+    const panSensitivity = document.getElementById('panSensitivity');
+    const smoothness = document.getElementById('smoothness');
+    const minConfidence = document.getElementById('minConfidence');
+    const toggleDetection = document.getElementById('toggleDetection');
+    const zoomLevel = document.getElementById('zoomLevel');
+    const zoomValue = document.getElementById('zoomValue');
+    const panValue = document.getElementById('panValue');
+    const smoothValue = document.getElementById('smoothValue');
+    const confidenceValue = document.getElementById('confidenceValue');
+    
+    let model;
+    let detecting = true;
+    let currentZoom = 1;
+    let targetZoom = 1;
+    let currentPanX = 0;
+    let currentPanY = 0;
+    let targetPanX = 0;
+    let targetPanY = 0;
+
+    // Update slider value displays
+    zoomSensitivity.addEventListener('input', () => {
+      zoomValue.textContent = zoomSensitivity.value;
+    });
+    
+    panSensitivity.addEventListener('input', () => {
+      panValue.textContent = panSensitivity.value;
+    });
+    
+    smoothness.addEventListener('input', () => {
+      smoothValue.textContent = smoothness.value;
+    });
+    
+    minConfidence.addEventListener('input', () => {
+      confidenceValue.textContent = minConfidence.value;
+    });
+
+    // Toggle detection
+    toggleDetection.addEventListener('click', () => {
+      detecting = !detecting;
+      toggleDetection.textContent = detecting ? 'Pause Detection' : 'Resume Detection';
+      status.textContent = detecting ? 'Detection resumed' : 'Detection paused';
+      
+      if (detecting) {
+        detectFrame();
+      }
+    });
+
+    async function init() {
+      try {
+        model = await cocoSsd.load();
+        status.textContent = "Model loaded ✅ — opening camera...";
+
+        // Force laptop camera by using facingMode: "user"
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { width: 640, height: 480, facingMode: "user" }
+        });
+
+        video.srcObject = stream;
+        video.onloadeddata = () => detectFrame();
+      } catch (error) {
+        status.textContent = `Error: ${error.message}`;
+        console.error(error);
+      }
+    }
+
+    // Smooth interpolation function
+    function smoothInterpolate(current, target, factor) {
+      return current + (target - current) * factor;
+    }
+
+    // Calculate focal movement based on detected objects
+    function calculateFocalMovement(predictions) {
+      if (!predictions || predictions.length === 0) {
+        // No objects detected - slowly zoom out and center
+        targetZoom = 1;
+        targetPanX = 0;
+        targetPanY = 0;
+        return;
+      }
+
+      // Find the largest object (by area)
+      let largestObject = predictions[0];
+      let maxArea = 0;
+      
+      predictions.forEach(pred => {
+        const area = pred.bbox[2] * pred.bbox[3];
+        if (area > maxArea) {
+          maxArea = area;
+          largestObject = pred;
+        }
+      });
+
+      const [x, y, w, h] = largestObject.bbox;
+      
+      // Calculate object center
+      const objectCenterX = x + w/2;
+      const objectCenterY = y + h/2;
+      
+      // Calculate normalized position (-1 to 1) relative to frame center
+      const frameCenterX = canvas.width / 2;
+      const frameCenterY = canvas.height / 2;
+      const normalizedX = (objectCenterX - frameCenterX) / frameCenterX;
+      const normalizedY = (objectCenterY - frameCenterY) / frameCenterY;
+      
+      // Calculate target zoom based on object size
+      const maxZoom = 2.5;
+      const zoomFactor = parseFloat(zoomSensitivity.value);
+      const objectSize = Math.max(w, h);
+      targetZoom = 1 + (objectSize / Math.min(canvas.width, canvas.height)) * (maxZoom - 1) * zoomFactor;
+      targetZoom = Math.min(maxZoom, Math.max(1, targetZoom));
+      
+      // Calculate target pan based on object position
+      const panFactor = parseFloat(panSensitivity.value);
+      targetPanX = -normalizedX * 0.5 * panFactor;
+      targetPanY = -normalizedY * 0.5 * panFactor;
+    }
+
+    // Update camera view based on current zoom and pan values
+    function updateCameraView() {
+      const scale = currentZoom;
+      const translateX = currentPanX * (canvas.width / scale);
+      const translateY = currentPanY * (canvas.height / scale);
+      
+      video.style.transform = `scaleX(-1) scale(${scale}) translate(${translateX}px, ${translateY}px)`;
+      
+      // Update zoom indicator
+      const zoomPercent = Math.min(100, (currentZoom - 1) * 100);
+      zoomLevel.style.width = `${zoomPercent}%`;
+    }
+
+    async function detectFrame() {
+      if (!detecting) return;
+      
+      try {
+        const predictions = await model.detect(video, parseFloat(minConfidence.value));
+        
+        // Clear canvas and redraw video frame
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        
+        // Calculate focal movement based on detected objects
+        calculateFocalMovement(predictions);
+        
+        // Apply smooth interpolation to camera movement
+        const smoothFactor = 1 / parseInt(smoothness.value);
+        currentZoom = smoothInterpolate(currentZoom, targetZoom, smoothFactor);
+        currentPanX = smoothInterpolate(currentPanX, targetPanX, smoothFactor);
+        currentPanY = smoothInterpolate(currentPanY, targetPanY, smoothFactor);
+        
+        // Update camera view
+        updateCameraView();
+        
+        // Draw bounding boxes and labels
+        predictions.forEach(pred => {
+          const [x, y, w, h] = pred.bbox;
+          
+          // Draw bounding box
+          ctx.strokeStyle = "lime";
+          ctx.lineWidth = 2;
+          ctx.strokeRect(x, y, w, h);
+          
+          // Draw label background
+          ctx.fillStyle = "rgba(0, 0, 0, 0.7)";
+          ctx.fillRect(x, y > 20 ? y - 20 : y, 180, 20);
+          
+          // Draw label text
+          ctx.fillStyle = "lime";
+          ctx.font = "14px sans-serif";
+          ctx.fillText(`${pred.class} (${(pred.score*100).toFixed(1)}%)`, x+4, y > 20 ? y-6 : y+16);
+        });
+        
+        // Update status and detection list
+        status.textContent = `Detected: ${predictions.map(p=>p.class).join(", ") || "none"}`;
+        
+        // Update detection list with highlighting for new items
+        if (predictions.length > 0) {
+          detectionList.innerHTML = predictions.map(pred => 
+            `<div class="detection-item highlight">${pred.class} (${(pred.score*100).toFixed(1)}%)</div>`
+          ).join('');
+          
+          // Remove highlight class after animation completes
+          setTimeout(() => {
+            document.querySelectorAll('.detection-item').forEach(item => {
+              item.classList.remove('highlight');
+            });
+          }, 1000);
+        } else {
+          detectionList.innerHTML = 'None';
+        }
+        
+        if (detecting) {
+          requestAnimationFrame(detectFrame);
+        }
+      } catch (error) {
+        console.error('Detection error:', error);
+        status.textContent = 'Detection error - trying again...';
+        setTimeout(detectFrame, 1000);
+      }
+    }
+
+    // Initialize the application
+    init();
+  </script>
+</body>
+</html>
